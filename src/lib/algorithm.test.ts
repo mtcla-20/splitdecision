@@ -56,6 +56,22 @@ describe('calculateRecommendation', () => {
     expect(result.rankings.find((item) => item.option === 'B')?.average).toBe(0)
   })
 
+  it('preserves linear rank scores when all preference gaps are equal', () => {
+    const result = calculateRecommendation(options, [
+      { ...p('1', ['A', 'B', 'C']), gapStrengths: [4, 4] },
+    ])
+    expect(Object.fromEntries(result.rankings.map((item) => [item.option, item.average]))).toEqual({ A: 100, B: 50, C: 0 })
+  })
+
+  it('gives more score separation to choices with stronger adjacent preference gaps', () => {
+    const result = calculateRecommendation(options, [
+      { ...p('1', ['A', 'B', 'C']), gapStrengths: [5, 1] },
+    ])
+    expect(result.rankings.find((item) => item.option === 'A')?.average).toBeCloseTo(100)
+    expect(result.rankings.find((item) => item.option === 'B')?.average).toBeCloseTo(16.67, 1)
+    expect(result.rankings.find((item) => item.option === 'C')?.average).toBe(0)
+  })
+
   it('ranks aggregate-only results with the same fairness formula and tie rules', () => {
     const result = calculateAggregateRecommendation([
       { optionId: 'a', option: 'A', position: 0, feasible: true, average: 80, minimum: 20, maximum: 100, spread: 80 },

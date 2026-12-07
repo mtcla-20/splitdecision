@@ -38,21 +38,41 @@ async function roomAuthSession(context) {
 
 try {
   await firstPage.goto(`${baseUrl}/create`)
-  await firstPage.getByPlaceholder('e.g. Where should we go for dinner?').fill(`Two browser guests ${Date.now()}`)
+  const roomTitle = `Two browser guests ${Date.now()}`
+  await firstPage.getByRole('button', { name: 'Travel' }).click()
+  await firstPage.getByText(/Compare destinations, trip styles/).waitFor()
+  await firstPage.getByPlaceholder('Where should we go?').fill(roomTitle)
+  await firstPage.getByRole('button', { name: /Coastal weekend/ }).click()
   await firstPage.getByLabel('Option 1').fill('Option One')
   await firstPage.getByLabel('Option 2').fill('Option Two')
   await firstPage.getByRole('button', { name: '＋ Add another option' }).click()
   await firstPage.getByRole('textbox', { name: 'Option 3' }).fill('Option Three')
+  const today = new Date()
+  const localToday = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`
+  await firstPage.getByLabel(/Decision deadline/).fill(localToday)
   await firstPage.getByRole('button', { name: /Create your decision/ }).click()
   await firstPage.waitForURL(/\/decision\//)
   decisionId = new URL(firstPage.url()).pathname.split('/').at(-1)
+  await firstPage.getByText(/Voting deadline:/).waitFor()
+  await firstPage.getByText('OPEN ROOM').waitFor()
+
+  await firstPage.goto(`${baseUrl}/decisions`)
+  const historyRoom = firstPage.locator('.decision-card').filter({ hasText: roomTitle })
+  await historyRoom.waitFor()
+  await historyRoom.click()
 
   await firstPage.getByLabel('Your display name').fill('Browser Guest One')
   await firstPage.getByRole('button', { name: /Join in/ }).click()
   await firstPage.getByRole('heading', { name: 'What do you think, Browser Guest One?' }).waitFor()
+  await firstPage.getByLabel('How much more do you prefer Option One than Option Two?').selectOption('5')
+  await firstPage.getByLabel('How much more do you prefer Option Two than Option Three?').selectOption('1')
   await firstPage.getByRole('checkbox', { name: 'Option Three' }).check()
   await firstPage.getByRole('button', { name: 'Submit my preferences' }).click()
   await firstPage.getByText('Your preferences are in. You can come back and change them any time.').waitFor()
+  await firstPage.reload()
+  await firstPage.getByRole('heading', { name: 'What do you think, Browser Guest One?' }).waitFor()
+  assert.equal(await firstPage.getByLabel('How much more do you prefer Option One than Option Two?').inputValue(), '5')
+  assert.equal(await firstPage.getByLabel('How much more do you prefer Option Two than Option Three?').inputValue(), '1')
 
   const sharedUrl = firstPage.url()
   await secondPage.goto(sharedUrl)
@@ -72,6 +92,7 @@ try {
 
   await firstPage.waitForFunction(() => document.querySelector('#results .results-count')?.textContent?.includes('2 voices included'), null, { timeout: 16000 })
   assert.equal(await firstPage.locator('#results .winner-card h3').innerText(), 'Option One')
+  assert.equal(await secondPage.locator('#results .spread-cell').count(), 3)
 
   await secondPage.reload()
   await secondPage.getByRole('heading', { name: 'What do you think, Browser Guest Two?' }).waitFor()
@@ -79,9 +100,15 @@ try {
   await secondPage.setViewportSize({ width: 390, height: 844 })
   const mobileWidth = await secondPage.evaluate(() => ({ viewport: document.documentElement.clientWidth, content: document.documentElement.scrollWidth }))
   assert.ok(mobileWidth.content <= mobileWidth.viewport, `Mobile room layout overflows horizontally: ${JSON.stringify(mobileWidth)}`)
+
+  const dialogOpened = firstPage.waitForEvent('dialog')
+  await firstPage.getByRole('button', { name: 'Finalize voting' }).click()
+  await (await dialogOpened).accept()
+  await secondPage.getByText('The creator finalized this decision.').waitFor()
+  assert.equal(await secondPage.getByRole('button', { name: 'Update my preferences' }).count(), 0)
   assert.deepEqual(pageErrors, [])
 
-  console.log('PASS: two isolated Chrome browser profiles created/joined the same persistent room, submitted independent preferences, synchronized shared results, retained guest identity after reload, and rendered the room without horizontal overflow at a 390px viewport.')
+  console.log('PASS: category suggestions, history navigation, local deadlines, private weighted preferences, synchronized results/spread, creator finalization, persistence, and 390px room layout verified across isolated browser profiles.')
 } finally {
   if (decisionId) {
     try {

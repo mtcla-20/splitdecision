@@ -11,8 +11,18 @@ export function calculateRecommendation(
 
   const scores = preferences.map((preference) => {
     const ranking = [...new Set(preference.ranking.filter((option) => options.includes(option)))]
+    const suppliedGaps = preference.gapStrengths
+    const validGaps = ranking.length === options.length
+      && suppliedGaps?.length === ranking.length - 1
+      && suppliedGaps.every((gap) => Number.isInteger(gap) && gap >= 1 && gap <= 5)
+    const gaps = validGaps ? suppliedGaps : Array.from({ length: Math.max(ranking.length - 1, 0) }, () => 1)
+    const totalGap = gaps.reduce((sum, gap) => sum + gap, 0)
     return new Map(options.map((option) => {
       const rank = ranking.indexOf(option)
+      if (validGaps && rank >= 0) {
+        const remainingGap = gaps.slice(rank).reduce((sum, gap) => sum + gap, 0)
+        return [option, totalGap ? 100 * remainingGap / totalGap : 0]
+      }
       const effectiveRank = rank < 0 ? options.length - 1 : rank
       return [option, options.length < 2 ? 0 : 100 * (options.length - 1 - effectiveRank) / (options.length - 1)]
     }))

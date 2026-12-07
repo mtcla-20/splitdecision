@@ -34,18 +34,18 @@ try {
 
   const optionList = await optionIds(first, decisionId)
   await check(await first.rpc('save_preferences', { p_decision_id: decisionId, p_rankings: [
-    { option_id: optionList[0], rank: 1, is_dealbreaker: false },
-    { option_id: optionList[1], rank: 2, is_dealbreaker: false },
-    { option_id: optionList[2], rank: 3, is_dealbreaker: true },
+    { option_id: optionList[0], rank: 1, is_dealbreaker: false, gap_strength: 5 },
+    { option_id: optionList[1], rank: 2, is_dealbreaker: false, gap_strength: 1 },
+    { option_id: optionList[2], rank: 3, is_dealbreaker: true, gap_strength: null },
   ] }), 'First guest submits preferences')
 
   const hiddenBeforeSubmit = await check(await second.from('participant_preferences').select('option_id, rank'), 'Check private rankings before second submission')
   assert.equal(hiddenBeforeSubmit.length, 0, 'The second guest must not read the first guest’s ranking rows')
 
   await check(await second.rpc('save_preferences', { p_decision_id: decisionId, p_rankings: [
-    { option_id: optionList[2], rank: 1, is_dealbreaker: false },
-    { option_id: optionList[1], rank: 2, is_dealbreaker: false },
-    { option_id: optionList[0], rank: 3, is_dealbreaker: false },
+    { option_id: optionList[2], rank: 1, is_dealbreaker: false, gap_strength: 1 },
+    { option_id: optionList[1], rank: 2, is_dealbreaker: false, gap_strength: 5 },
+    { option_id: optionList[0], rank: 3, is_dealbreaker: false, gap_strength: null },
   ] }), 'Second guest submits preferences')
 
   const room = await check(await second.rpc('get_decision_room', { p_decision_id: decisionId }), 'Read shared room aggregate')
@@ -53,18 +53,36 @@ try {
   assert.equal(room.submittedCount, 2)
   assert.equal(room.ownPreference.participantName, 'Integration Two')
   assert.deepEqual(room.ownPreference.ranking, ['Option Gamma', 'Option Beta', 'Option Alpha'])
+  assert.deepEqual(room.ownPreference.gapStrengths, [1, 5])
+  assert.equal(room.isOwner, false)
   assert.equal(room.results.find((item) => item.option === 'Option Beta').feasible, true)
   assert.equal(room.results.find((item) => item.option === 'Option Gamma').feasible, false)
+  assert.equal(room.results.find((item) => item.option === 'Option Beta').average, 50)
+  assert.ok(Math.abs(room.results.find((item) => item.option === 'Option Beta').minimum - (100 / 6)) < 0.01)
   assert.equal(Object.hasOwn(room, 'preferences'), false, 'Room RPC must not expose a per-participant preference list')
   assert.equal(room.participants.find((item) => item.id === firstParticipant.id).hasSubmitted, true)
 
-  const visibleRows = await check(await second.from('participant_preferences').select('option_id, rank'), 'Read own preference rows')
+  const visibleRows = await check(await second.from('participant_preferences').select('option_id, rank, gap_strength'), 'Read own preference rows')
   assert.equal(visibleRows.length, 3)
 
-  const attemptedEdit = await second.from('participant_preferences').update({ rank: 1 }).eq('option_id', optionList[0])
+  const attemptedEdit = await second.from('participant_preferences').update({ rank: 1 })
+    .eq('participant_id', firstParticipant.id).eq('option_id', optionList[0])
   assert.ok(attemptedEdit.error, 'A guest must not be able to update another guest’s preference rows')
 
-  console.log('PASS: two independent anonymous sessions shared a persistent room; aggregate results synchronized; other rankings remained private; cross-guest edits were rejected.')
+  const nonOwnerFinalize = await second.rpc('finalize_decision', { p_decision_id: decisionId })
+  assert.ok(nonOwnerFinalize.error, 'A participant who did not create the room must not finalize it')
+  await check(await first.rpc('finalize_decision', { p_decision_id: decisionId }), 'Creator finalizes the room')
+  const closedRoom = await check(await second.rpc('get_decision_room', { p_decision_id: decisionId }), 'Read finalized room')
+  assert.equal(closedRoom.status, 'finalized')
+  assert.equal(closedRoom.votingClosed, true)
+  const lateSubmission = await second.rpc('save_preferences', { p_decision_id: decisionId, p_rankings: [
+    { option_id: optionList[0], rank: 1, is_dealbreaker: false, gap_strength: 3 },
+    { option_id: optionList[1], rank: 2, is_dealbreaker: false, gap_strength: 3 },
+    { option_id: optionList[2], rank: 3, is_dealbreaker: false, gap_strength: null },
+  ] })
+  assert.ok(lateSubmission.error, 'Participants cannot submit changes after finalization')
+
+  console.log('PASS: weighted preference gaps preserved private rankings; aggregate scoring, RLS, creator-only finalization, and closed-room submission guards worked.')
 } finally {
   if (decisionId) {
     const cleanup = await first.rpc('delete_own_decision', { p_decision_id: decisionId })

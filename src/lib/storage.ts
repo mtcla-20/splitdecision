@@ -1,5 +1,6 @@
 import type { RealtimeChannel } from '@supabase/supabase-js'
 import type { Category, Decision, Participant, ParticipantPreference } from '../types'
+import { deadlineTimestampForLocalDate } from './deadlines'
 import { getSupabase } from './supabase'
 
 /** Async persistence boundary. Phase 2 uses PostgreSQL; the recommendation code stays independent. */
@@ -9,6 +10,7 @@ export interface DecisionRepository {
   create(input: { title: string; description: string; category: Category; options: string[]; deadline: string }): Promise<Decision>
   join(id: string, name: string): Promise<Participant>
   submitPreference(id: string, preference: ParticipantPreference): Promise<Decision>
+  finalize(id: string): Promise<Decision>
   subscribe(id: string, onChange: () => void): () => void
 }
 
@@ -18,6 +20,10 @@ interface RoomPayload {
   description: string
   category: Category
   deadline: string | null
+  deadlineAt: string | null
+  votingClosed: boolean
+  finalizedAt: string | null
+  isOwner: boolean
   status: Decision['status']
   createdAt: string
   isDemo?: boolean
@@ -52,6 +58,10 @@ function mapRoom(payload: RoomPayload): Decision {
     description: payload.description,
     category: payload.category,
     deadline: payload.deadline ?? '',
+    deadlineAt: payload.deadlineAt,
+    votingClosed: payload.votingClosed,
+    finalizedAt: payload.finalizedAt,
+    isOwner: payload.isOwner,
     status: payload.status,
     createdAt: payload.createdAt,
     optionIds: options.map((option) => option.id),
@@ -81,12 +91,13 @@ export const supabaseDecisionRepository: DecisionRepository = {
   get: getRoom,
   async create(input) {
     await ensureGuest()
-    const { data, error } = await getSupabase().rpc('create_decision', {
+    const { data, error } = await getSupabase().rpc('create_decision_with_deadline', {
       p_title: input.title,
       p_description: input.description,
       p_category: input.category,
       p_options: input.options,
       p_deadline: input.deadline || null,
+      p_deadline_at: deadlineTimestampForLocalDate(input.deadline),
     })
     if (error) throw error
     const room = await getRoom(data as string)
@@ -107,13 +118,26 @@ export const supabaseDecisionRepository: DecisionRepository = {
     }
     const items = preference.ranking.map((label, index) => {
       const optionIndex = room.options.indexOf(label)
-      return { option_id: room.optionIds[optionIndex], rank: index + 1, is_dealbreaker: preference.dealbreakers.includes(label) }
+      return {
+        option_id: room.optionIds[optionIndex],
+        rank: index + 1,
+        is_dealbreaker: preference.dealbreakers.includes(label),
+        gap_strength: index < preference.ranking.length - 1 ? preference.gapStrengths?.[index] ?? 3 : null,
+      }
     })
     const { error } = await getSupabase().rpc('save_preferences', { p_decision_id: id, p_rankings: items })
     if (error) throw error
     const updated = await getRoom(id)
     if (!updated) throw new Error('Could not refresh this decision after saving.')
     return updated
+  },
+  async finalize(id) {
+    await ensureGuest()
+    const { error } = await getSupabase().rpc('finalize_decision', { p_decision_id: id })
+    if (error) throw error
+    const room = await getRoom(id)
+    if (!room) throw new Error('Could not refresh this decision after finalizing.')
+    return room
   },
   subscribe(id, onChange) {
     let active = true

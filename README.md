@@ -12,10 +12,10 @@ SplitDecision helps groups compare options using private participant rankings an
 
 1. Create a project in Supabase.
 2. In **Authentication → Sign In / Providers**, enable **Anonymous Sign-Ins**.
-3. Open **SQL Editor**, create a query, paste the complete contents of [`supabase/migrations/202612060001_phase2_shared_rooms.sql`](supabase/migrations/202612060001_phase2_shared_rooms.sql), and run it once. A successful run reports “Success. No rows returned.” The migration creates the schema, constraints, Row Level Security policies, RPC functions, Realtime marker table setup, and fictional demo room.
+3. Open **SQL Editor** and apply the SQL migrations in timestamp order. For a new project, run [`202612060001_phase2_shared_rooms.sql`](supabase/migrations/202612060001_phase2_shared_rooms.sql) first, then [`202612070001_weighted_preferences_and_voting_closure.sql`](supabase/migrations/202612070001_weighted_preferences_and_voting_closure.sql). A successful run reports “Success. No rows returned.” The first migration creates shared rooms, constraints, RLS, RPC functions, Realtime markers, and demo data. The second adds private preference-strength gaps and server-enforced deadlines/finalization without dropping existing tables or data. If the Phase 2 migration is already installed, run only the second migration.
 4. From the project’s API settings, copy the project URL and a **publishable key**. The older public `anon` key is also supported. Never use a `secret` or `service_role` key in this browser application.
 
-The migration is intended to be applied once. Keep it in the repository as the database setup source of truth. Do not drop existing database objects to recover from an error; inspect the current schema first and use a non-destructive repair migration if needed.
+Each migration is intended to be applied once and in order. Keep them in the repository as the database setup source of truth. Do not drop existing database objects to recover from an error; inspect the current schema first and use a non-destructive repair migration if needed.
 
 ## Install and run locally
 
@@ -50,6 +50,10 @@ Open the local URL printed by Vite, usually `http://localhost:5173`. To test fro
 - PostgreSQL constraints and RLS protect table access. Security-definer RPCs validate membership, bind preference writes to the authenticated guest, and prevent direct edits to another participant’s rows.
 - Room updates use Realtime event markers and an eight-second polling fallback.
 - The recommendation calculation is kept in [`src/lib/algorithm.ts`](src/lib/algorithm.ts), separate from persistence in [`src/lib/storage.ts`](src/lib/storage.ts).
+- Participants can set the strength of each gap between adjacent rankings. Equal gap strengths retain the original linear rank scores; dealbreakers remain hard exclusions.
+- The creator can finalize voting. A selected date closes at the end of that date in the creator’s local timezone; the deadline is stored as an instant and displayed in each viewer’s local timezone. The database enforces the cutoff and finalized state.
+- Dining, Travel, and Activities offer optional, editable starter ideas and context prompts. Custom decisions remain open-ended. The home page links to a full history of rooms available to the current browser guest.
+- Results show each option’s satisfaction spread as the difference between the highest and lowest participant satisfaction.
 
 ## Tests and production build
 

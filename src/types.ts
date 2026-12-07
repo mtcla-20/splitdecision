@@ -5,6 +5,8 @@ export interface ParticipantPreference {
   participantId: string
   participantName: string
   ranking: string[]
+  /** Strength of the preference gap between each ranked option and the next one. */
+  gapStrengths?: number[]
   dealbreakers: string[]
   submittedAt: string
 }
@@ -24,6 +26,10 @@ export interface Decision {
   category: Category
   options: string[]
   deadline: string
+  deadlineAt?: string | null
+  votingClosed?: boolean
+  finalizedAt?: string | null
+  isOwner?: boolean
   status: DecisionStatus
   createdAt: string
   optionIds: string[]
