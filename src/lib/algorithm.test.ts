@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { calculateRecommendation } from './algorithm'
+import { calculateAggregateRecommendation, calculateRecommendation } from './algorithm'
 import type { ParticipantPreference } from '../types'
 
 const options = ['A', 'B', 'C']
@@ -54,5 +54,16 @@ describe('calculateRecommendation', () => {
     const result = calculateRecommendation(options, [p('1',['A','unknown'])])
     expect(result.recommendation?.option).toBe('A')
     expect(result.rankings.find((item) => item.option === 'B')?.average).toBe(0)
+  })
+
+  it('ranks aggregate-only results with the same fairness formula and tie rules', () => {
+    const result = calculateAggregateRecommendation([
+      { optionId: 'a', option: 'A', position: 0, feasible: true, average: 80, minimum: 20, maximum: 100, spread: 80 },
+      { optionId: 'b', option: 'B', position: 1, feasible: true, average: 70, minimum: 50, maximum: 90, spread: 40 },
+      { optionId: 'c', option: 'C', position: 2, feasible: false, average: 90, minimum: 90, maximum: 90, spread: 0 },
+    ], 3)
+    expect(result.recommendation?.option).toBe('B')
+    expect(result.rankings[0].finalScore).toBe(65)
+    expect(result.excludedOptions).toEqual(['C'])
   })
 })

@@ -1,4 +1,4 @@
-import type { DecisionResult, ParticipantPreference } from '../types'
+import type { AggregateOption, DecisionResult, ParticipantPreference } from '../types'
 
 /** Pure, deterministic 75% average satisfaction + 25% minimum satisfaction. */
 export function calculateRecommendation(
@@ -39,5 +39,29 @@ export function calculateRecommendation(
     rankings,
     excludedOptions,
     participantCount: preferences.length,
+  }
+}
+
+/** Rank already-aggregated private database results without receiving other guests' rankings. */
+export function calculateAggregateRecommendation(
+  aggregates: AggregateOption[],
+  participantCount: number,
+): DecisionResult {
+  if (!aggregates.length || participantCount === 0) {
+    return { recommendation: null, rankings: [], excludedOptions: [], participantCount }
+  }
+  const rankings = aggregates.map((item) => ({
+    ...item,
+    finalScore: 0.75 * item.average + 0.25 * item.minimum,
+  })).sort((a, b) => Number(b.feasible) - Number(a.feasible)
+    || b.finalScore - a.finalScore
+    || b.minimum - a.minimum
+    || b.average - a.average
+    || a.position - b.position)
+  return {
+    recommendation: rankings.find((item) => item.feasible) ?? null,
+    rankings,
+    excludedOptions: rankings.filter((item) => !item.feasible).map((item) => item.option),
+    participantCount,
   }
 }

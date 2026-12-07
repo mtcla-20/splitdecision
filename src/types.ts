@@ -13,6 +13,8 @@ export interface Participant {
   id: string
   name: string
   joinedAt: string
+  hasSubmitted?: boolean
+  isYou?: boolean
 }
 
 export interface Decision {
@@ -24,8 +26,24 @@ export interface Decision {
   deadline: string
   status: DecisionStatus
   createdAt: string
+  optionIds: string[]
+  participantCountSubmitted: number
+  aggregateResults: AggregateOption[]
+  isDemo?: boolean
   participants: Participant[]
+  /** The current guest's own preference only; other guests' rankings never reach the client. */
   preferences: ParticipantPreference[]
+}
+
+export interface AggregateOption {
+  optionId: string
+  option: string
+  position: number
+  feasible: boolean
+  average: number
+  minimum: number
+  maximum: number
+  spread: number
 }
 
 export interface OptionResult {

@@ -1,73 +1,141 @@
+import type { RealtimeChannel } from '@supabase/supabase-js'
 import type { Category, Decision, Participant, ParticipantPreference } from '../types'
+import { getSupabase } from './supabase'
 
-const STORAGE_KEY = 'splitdecision:v1:decisions'
-
-/** Storage boundary for Phase 1. Replace this adapter with Supabase in Phase 2. */
+/** Async persistence boundary. Phase 2 uses PostgreSQL; the recommendation code stays independent. */
 export interface DecisionRepository {
-  list(): Decision[]
-  get(id: string): Decision | undefined
-  create(input: { title: string; description: string; category: Category; options: string[]; deadline: string }): Decision
-  join(id: string, name: string): Participant | undefined
-  submitPreference(id: string, preference: ParticipantPreference): Decision | undefined
+  list(): Promise<Decision[]>
+  get(id: string): Promise<Decision | undefined>
+  create(input: { title: string; description: string; category: Category; options: string[]; deadline: string }): Promise<Decision>
+  join(id: string, name: string): Promise<Participant>
+  submitPreference(id: string, preference: ParticipantPreference): Promise<Decision>
+  subscribe(id: string, onChange: () => void): () => void
 }
 
-const demo: Decision = {
-  id: 'dinner-demo', title: 'Where should our group go for dinner?',
-  description: 'A Friday dinner that works for everyone. Weighing great food against everyone’s must-haves.',
-  category: 'Dining', options: ['Italian restaurant', 'Mexican restaurant', 'Thai restaurant', 'Mediterranean restaurant'],
-  deadline: '', status: 'open', createdAt: new Date('2026-12-01T12:00:00Z').toISOString(),
-  participants: [
-    { id: 'demo-1', name: 'Alex', joinedAt: '' }, { id: 'demo-2', name: 'Jamie', joinedAt: '' },
-    { id: 'demo-3', name: 'Riley', joinedAt: '' }, { id: 'demo-4', name: 'Sam', joinedAt: '' },
-    { id: 'demo-5', name: 'Taylor', joinedAt: '' },
-  ],
-  preferences: [
-    { participantId: 'demo-1', participantName: 'Alex', ranking: ['Italian restaurant', 'Mediterranean restaurant', 'Thai restaurant', 'Mexican restaurant'], dealbreakers: ['Thai restaurant'], submittedAt: '' },
-    { participantId: 'demo-2', participantName: 'Jamie', ranking: ['Mexican restaurant', 'Mediterranean restaurant', 'Thai restaurant', 'Italian restaurant'], dealbreakers: [], submittedAt: '' },
-    { participantId: 'demo-3', participantName: 'Riley', ranking: ['Thai restaurant', 'Mediterranean restaurant', 'Italian restaurant', 'Mexican restaurant'], dealbreakers: ['Mexican restaurant'], submittedAt: '' },
-    { participantId: 'demo-4', participantName: 'Sam', ranking: ['Italian restaurant', 'Mediterranean restaurant', 'Mexican restaurant', 'Thai restaurant'], dealbreakers: [], submittedAt: '' },
-    { participantId: 'demo-5', participantName: 'Taylor', ranking: ['Mexican restaurant', 'Mediterranean restaurant', 'Italian restaurant', 'Thai restaurant'], dealbreakers: [], submittedAt: '' },
-  ],
+interface RoomPayload {
+  id: string
+  title: string
+  description: string
+  category: Category
+  deadline: string | null
+  status: Decision['status']
+  createdAt: string
+  isDemo?: boolean
+  options: { id: string; label: string; position: number }[]
+  participants: Participant[]
+  participantCount?: number
+  submittedCount: number
+  ownPreference: ParticipantPreference | null
+  results: Decision['aggregateResults']
 }
 
-function read(): Decision[] {
-  try {
-    const saved = localStorage.getItem(STORAGE_KEY)
-    const decisions = saved ? JSON.parse(saved) as Decision[] : []
-    return decisions.some((d) => d.id === demo.id) ? decisions : [demo, ...decisions]
-  } catch { return [demo] }
+let authPromise: Promise<void> | undefined
+
+async function ensureGuest() {
+  const client = getSupabase()
+  const { data, error } = await client.auth.getSession()
+  if (error) throw error
+  if (data.session?.user.is_anonymous) return
+  if (!authPromise) {
+    authPromise = client.auth.signInAnonymously().then(({ error: signInError }) => {
+      if (signInError) throw signInError
+    }).finally(() => { authPromise = undefined })
+  }
+  await authPromise
 }
 
-function write(decisions: Decision[]) { localStorage.setItem(STORAGE_KEY, JSON.stringify(decisions)) }
+function mapRoom(payload: RoomPayload): Decision {
+  const options = [...payload.options].sort((a, b) => a.position - b.position)
+  return {
+    id: payload.id,
+    title: payload.title,
+    description: payload.description,
+    category: payload.category,
+    deadline: payload.deadline ?? '',
+    status: payload.status,
+    createdAt: payload.createdAt,
+    optionIds: options.map((option) => option.id),
+    options: options.map((option) => option.label),
+    participantCountSubmitted: payload.submittedCount,
+    aggregateResults: payload.results ?? [],
+    isDemo: payload.isDemo,
+    participants: payload.participants ?? [],
+    preferences: payload.ownPreference ? [payload.ownPreference] : [],
+  }
+}
 
-export const localDecisionRepository: DecisionRepository = {
-  list: read,
-  get: (id) => read().find((decision) => decision.id === id),
-  create(input) {
-    const decision: Decision = { ...input, id: crypto.randomUUID(), status: 'open', createdAt: new Date().toISOString(), participants: [], preferences: [] }
-    write([decision, ...read()])
-    return decision
+async function getRoom(id: string): Promise<Decision | undefined> {
+  await ensureGuest()
+  const { data, error } = await getSupabase().rpc('get_decision_room', { p_decision_id: id })
+  if (error) throw error
+  return data ? mapRoom(data as unknown as RoomPayload) : undefined
+}
+
+export const supabaseDecisionRepository: DecisionRepository = {
+  async list() {
+    await ensureGuest()
+    const { data, error } = await getSupabase().rpc('list_my_decisions')
+    if (error) throw error
+    return ((data ?? []) as unknown as RoomPayload[]).map(mapRoom)
   },
-  join(id, name) {
-    const decisions = read()
-    const decision = decisions.find((item) => item.id === id)
-    if (!decision) return undefined
-    const existing = decision.participants.find((p) => p.name.trim().toLowerCase() === name.trim().toLowerCase())
-    if (existing) return existing
-    const participant = { id: crypto.randomUUID(), name: name.trim(), joinedAt: new Date().toISOString() }
-    decision.participants.push(participant)
-    write(decisions)
-    return participant
+  get: getRoom,
+  async create(input) {
+    await ensureGuest()
+    const { data, error } = await getSupabase().rpc('create_decision', {
+      p_title: input.title,
+      p_description: input.description,
+      p_category: input.category,
+      p_options: input.options,
+      p_deadline: input.deadline || null,
+    })
+    if (error) throw error
+    const room = await getRoom(data as string)
+    if (!room) throw new Error('The decision was created, but could not be loaded. Refresh this page.')
+    return room
   },
-  submitPreference(id, preference) {
-    const decisions = read()
-    const decision = decisions.find((item) => item.id === id)
-    if (!decision) return undefined
-    const safePreference = { ...preference, ranking: [...new Set(preference.ranking.filter((option) => decision.options.includes(option)))], dealbreakers: decision.options.filter((option) => preference.dealbreakers.includes(option)) }
-    const existing = decision.preferences.findIndex((item) => item.participantId === preference.participantId)
-    if (existing >= 0) decision.preferences[existing] = safePreference
-    else decision.preferences.push(safePreference)
-    write(decisions)
-    return decision
+  async join(id, name) {
+    await ensureGuest()
+    const { data, error } = await getSupabase().rpc('join_decision', { p_decision_id: id, p_display_name: name })
+    if (error) throw error
+    return data as unknown as Participant
+  },
+  async submitPreference(id, preference) {
+    await ensureGuest()
+    const room = await getRoom(id)
+    if (!room || !room.preferences.length && !room.participants.some((participant) => participant.isYou)) {
+      throw new Error('Join this room before submitting preferences.')
+    }
+    const items = preference.ranking.map((label, index) => {
+      const optionIndex = room.options.indexOf(label)
+      return { option_id: room.optionIds[optionIndex], rank: index + 1, is_dealbreaker: preference.dealbreakers.includes(label) }
+    })
+    const { error } = await getSupabase().rpc('save_preferences', { p_decision_id: id, p_rankings: items })
+    if (error) throw error
+    const updated = await getRoom(id)
+    if (!updated) throw new Error('Could not refresh this decision after saving.')
+    return updated
+  },
+  subscribe(id, onChange) {
+    let active = true
+    let channel: RealtimeChannel | undefined
+    let fetching = false
+    const refresh = async () => {
+      if (!active || fetching) return
+      fetching = true
+      try { await getRoom(id); if (active) onChange() } catch { /* polling retries transient network/RLS errors */ }
+      finally { fetching = false }
+    }
+    void ensureGuest().then(() => {
+      if (!active) return
+      channel = getSupabase().channel(`room:${id}`)
+        .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'room_events', filter: `decision_id=eq.${id}` }, () => { void refresh() })
+        .subscribe()
+    }).catch(() => { /* polling remains available after transient auth/network errors */ })
+    const interval = window.setInterval(() => { void refresh() }, 8000)
+    return () => {
+      active = false
+      window.clearInterval(interval)
+      if (channel) void getSupabase().removeChannel(channel)
+    }
   },
 }

@@ -1,32 +1,78 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { localDecisionRepository } from './storage'
+import { supabaseDecisionRepository } from './storage'
 
-function fakeStorage() {
-  const values = new Map<string, string>()
-  return { getItem: (key: string) => values.get(key) ?? null, setItem: (key: string, value: string) => values.set(key, value), removeItem: (key: string) => values.delete(key), clear: () => values.clear() }
+const { rpc, getSession, signInAnonymously, channel, removeChannel } = vi.hoisted(() => ({
+  rpc: vi.fn(),
+  getSession: vi.fn(),
+  signInAnonymously: vi.fn(),
+  channel: vi.fn(),
+  removeChannel: vi.fn(),
+}))
+
+vi.mock('./supabase', () => ({
+  getSupabase: () => ({
+    auth: { getSession, signInAnonymously },
+    rpc,
+    channel,
+    removeChannel,
+  }),
+}))
+
+function payload(ownPreference: object | null = null) {
+  return {
+    id: 'room-id', title: 'Dinner', description: '', category: 'Dining', deadline: null,
+    status: 'open', createdAt: '2026-12-01T00:00:00Z',
+    options: [{ id: 'opt-a', label: 'A', position: 0 }, { id: 'opt-b', label: 'B', position: 1 }],
+    participants: [
+      { id: 'person-a', name: 'Morgan', joinedAt: '2026-12-01T00:00:00Z', hasSubmitted: true, isYou: true },
+      { id: 'person-b', name: 'Casey', joinedAt: '2026-12-01T00:01:00Z', hasSubmitted: true, isYou: false },
+    ],
+    submittedCount: 2, ownPreference,
+    results: [
+      { optionId: 'opt-a', option: 'A', position: 0, feasible: true, average: 50, minimum: 0, maximum: 100, spread: 100 },
+      { optionId: 'opt-b', option: 'B', position: 1, feasible: false, average: 50, minimum: 0, maximum: 100, spread: 100 },
+    ],
+  }
 }
 
-describe('local decision repository', () => {
-  beforeEach(() => { vi.stubGlobal('localStorage', fakeStorage()); vi.stubGlobal('crypto', { randomUUID: () => `id-${Math.random()}` }) })
-
-  it('seeds the demonstration room and saves new decisions', () => {
-    const decision = localDecisionRepository.create({ title: 'Choose a park', description: '', category: 'Activities', options: ['Lake','Garden'], deadline: '' })
-    expect(localDecisionRepository.get(decision.id)?.title).toBe('Choose a park')
-    expect(localDecisionRepository.list().some((item) => item.id === 'dinner-demo')).toBe(true)
+describe('Supabase decision repository', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    getSession.mockResolvedValue({ data: { session: { user: { is_anonymous: true } } }, error: null })
+    signInAnonymously.mockResolvedValue({ error: null })
   })
 
-  it('lets participants join at different times and update an existing submission', () => {
-    const decision = localDecisionRepository.create({ title: 'Choose a park', description: '', category: 'Activities', options: ['Lake','Garden'], deadline: '' })
-    const first = localDecisionRepository.join(decision.id, 'Morgan')!
-    const second = localDecisionRepository.join(decision.id, 'Casey')!
-    const earlier = new Date(Date.now() - 1000).toISOString()
-    localDecisionRepository.submitPreference(decision.id, { participantId: first.id, participantName: first.name, ranking: ['Lake','Garden'], dealbreakers: [], submittedAt: earlier })
-    localDecisionRepository.submitPreference(decision.id, { participantId: second.id, participantName: second.name, ranking: ['Garden','Lake'], dealbreakers: [], submittedAt: new Date().toISOString() })
-    localDecisionRepository.submitPreference(decision.id, { participantId: first.id, participantName: first.name, ranking: ['Garden','Lake'], dealbreakers: ['Lake'], submittedAt: new Date().toISOString() })
-    const saved = localDecisionRepository.get(decision.id)!
-    expect(saved.participants).toHaveLength(2)
-    expect(saved.preferences).toHaveLength(2)
-    expect(saved.preferences.find((p) => p.participantId === first.id)?.dealbreakers).toEqual(['Lake'])
-    expect(saved.preferences.find((p) => p.participantId === first.id)?.ranking).toEqual(['Garden','Lake'])
+  it('maps aggregate room data while carrying only this guest’s private ranking', async () => {
+    rpc.mockResolvedValue({ data: [payload({ participantId: 'person-a', participantName: 'Morgan', ranking: ['B', 'A'], dealbreakers: ['B'], submittedAt: '2026-12-01T00:00:00Z' })], error: null })
+    const [room] = await supabaseDecisionRepository.list()
+    expect(room.options).toEqual(['A', 'B'])
+    expect(room.participants[1].hasSubmitted).toBe(true)
+    expect(room.participantCountSubmitted).toBe(2)
+    expect(room.preferences).toEqual([expect.objectContaining({ participantId: 'person-a', ranking: ['B', 'A'] })])
+    expect(room.preferences.some((preference) => preference.participantId === 'person-b')).toBe(false)
+  })
+
+  it('creates a durable anonymous identity when this browser has no guest session yet', async () => {
+    getSession.mockResolvedValueOnce({ data: { session: null }, error: null })
+    rpc.mockResolvedValueOnce({ data: [], error: null })
+    await supabaseDecisionRepository.list()
+    expect(signInAnonymously).toHaveBeenCalledOnce()
+  })
+
+  it('submits option IDs and ranks through the identity-bound RPC', async () => {
+    rpc.mockResolvedValueOnce({ data: payload(), error: null })
+    rpc.mockResolvedValueOnce({ data: '2026-12-01T00:00:00Z', error: null })
+    rpc.mockResolvedValueOnce({ data: payload({ participantId: 'person-a', participantName: 'Morgan', ranking: ['B', 'A'], dealbreakers: ['B'], submittedAt: '2026-12-01T00:00:00Z' }), error: null })
+    await supabaseDecisionRepository.submitPreference('room-id', {
+      participantId: 'person-a', participantName: 'Morgan', ranking: ['B', 'A'], dealbreakers: ['B'], submittedAt: '',
+    })
+    expect(rpc).toHaveBeenNthCalledWith(2, 'save_preferences', {
+      p_decision_id: 'room-id',
+      p_rankings: [
+        { option_id: 'opt-b', rank: 1, is_dealbreaker: true },
+        { option_id: 'opt-a', rank: 2, is_dealbreaker: false },
+      ],
+    })
+    expect(rpc.mock.calls[1][1]).not.toHaveProperty('participant_id')
   })
 })
