@@ -1,5 +1,7 @@
 # SplitDecision
 
+[**Open SplitDecision**](https://splitdecision-roan.vercel.app)
+
 SplitDecision helps groups compare options using private participant rankings and dealbreakers, then recommends a feasible choice that balances average satisfaction with fairness to the least-satisfied participant.
 
 ## Requirements
@@ -43,6 +45,14 @@ npm run dev
 
 Open the local URL printed by Vite, usually `http://localhost:5173`. To test from a phone on the same Wi-Fi, run `npm run dev -- --host 0.0.0.0`, then open the Network URL Vite prints. Local network HTTP may disable browser clipboard and share APIs; the room link controls provide a selectable-link fallback. HTTPS hosting enables secure-context browser APIs where supported.
 
+## Features
+
+- Create shared decisions for Dining, Travel, Activities, or Custom categories, with editable starter suggestions for the first three.
+- Rank options and set **weighted preference strengths** between adjacent choices. Equal strengths preserve the original rank scoring; **dealbreakers** remain hard exclusions.
+- Set a **voting deadline** and let the creator **finalize voting** early. Supabase enforces both closure rules.
+- Open a full **decision history** for rooms available to the current browser guest.
+- Share room URLs for **multi-device collaboration**, with independent private submissions, synchronized aggregate results, and satisfaction spread for each option.
+
 ## Application behavior and security
 
 - Decision rooms are shared through UUID URLs. Guests authenticate anonymously; their guest identity persists in that browser profile.
@@ -50,9 +60,7 @@ Open the local URL printed by Vite, usually `http://localhost:5173`. To test fro
 - PostgreSQL constraints and RLS protect table access. Security-definer RPCs validate membership, bind preference writes to the authenticated guest, and prevent direct edits to another participant’s rows.
 - Room updates use Realtime event markers and an eight-second polling fallback.
 - The recommendation calculation is kept in [`src/lib/algorithm.ts`](src/lib/algorithm.ts), separate from persistence in [`src/lib/storage.ts`](src/lib/storage.ts).
-- Participants can set the strength of each gap between adjacent rankings. Equal gap strengths retain the original linear rank scores; dealbreakers remain hard exclusions.
-- The creator can finalize voting. A selected date closes at the end of that date in the creator’s local timezone; the deadline is stored as an instant and displayed in each viewer’s local timezone. The database enforces the cutoff and finalized state.
-- Dining, Travel, and Activities offer optional, editable starter ideas and context prompts. Custom decisions remain open-ended. The home page links to a full history of rooms available to the current browser guest.
+- A selected date closes at the end of that date in the creator’s local timezone; the deadline is stored as an instant and displayed in each viewer’s local timezone.
 - Results show each option’s satisfaction spread as the difference between the highest and lowest participant satisfaction.
 
 ## Tests and production build
