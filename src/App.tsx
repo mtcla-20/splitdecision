@@ -41,7 +41,6 @@ function Home() {
     <section className="how-section"><div><div className="eyebrow">A BETTER WAY TO CHOOSE</div><h2>Everyone gets a say.<br/><em>Everyone feels considered.</em></h2></div><div className="steps"><article><span className="step-no">01</span><div className="step-icon peach">✎</div><h3>Put it on the table</h3><p>Add your options and invite the people who matter.</p></article><article><span className="step-no">02</span><div className="step-icon yellow">↕</div><h3>Share what matters</h3><p>Rank the choices. Mark anything that’s a real no.</p></article><article><span className="step-no">03</span><div className="step-icon green">✳</div><h3>Find your together</h3><p>See the fairest fit, with the reasons out in the open.</p></article></div></section>
     <section className="workspace-section"><div className="workspace-heading"><div><div className="eyebrow">YOUR DECISION DESK</div><h2>Good choices start here.</h2></div><Link className="text-link" to="/decisions">View full decision history <span>↗</span></Link></div><div className="decision-cards"><Link className="create-card" to="/create"><span className="create-plus">＋</span><strong>Start a new decision</strong><small>Bring your group to a good answer.</small><span className="card-arrow">↗</span></Link>{decisions.slice(0, 2).map((decision) => <DecisionCard key={decision.id} decision={decision}/> )}</div>{loadError && <p role="alert" className="form-error">Could not load saved decisions: {loadError}</p>}</section>
     <section id="join" className="join-strip"><div className="join-icon">↗</div><div><strong>Joining a group?</strong><span>Paste a room link or decision code.</span></div><form onSubmit={submitJoin}><input aria-label="Decision link or code" placeholder="Paste link or enter code" value={joinId} onChange={(e) => setJoinId(e.target.value)}/><button aria-label="Open decision" type="submit">→</button></form></section>
-    <footer className="footer"><Link to="/" className="brand"><span className="brand-mark">s<span>↗</span></span><span>split<span>decision</span></span></Link><span>Good decisions are a team sport.</span><span>Made for making up your mind.</span></footer>
   </main></>
 }
 
@@ -62,7 +61,7 @@ function DecisionHistory() {
       .finally(() => { if (active) setLoading(false) })
     return () => { active = false }
   }, [])
-  return <><Header/><main className="history-page"><Link to="/" className="back-link">← Back home</Link><div className="form-intro"><div className="eyebrow">YOUR DECISION DESK</div><h1>Decision <em>history.</em></h1><p>Rooms you created or joined in this browser.</p></div>{loading ? <p role="status">Loading your decisions…</p> : error ? <p role="alert" className="form-error">Could not load your decisions: {error}</p> : decisions.length ? <div className="decision-cards history-cards">{decisions.map((decision) => <DecisionCard key={decision.id} decision={decision}/>)}</div> : <section className="history-empty"><h2>No rooms yet.</h2><p>Create a decision or open a room link to get started.</p><Link to="/create" className="button button-dark">Create a decision <span>↗</span></Link></section>}</main><Footer/></>
+  return <><Header/><main className="history-page"><Link to="/" className="back-link">← Back home</Link><div className="form-intro"><div className="eyebrow">YOUR DECISION DESK</div><h1>Decision <em>history.</em></h1><p>Rooms you created or joined in this browser.</p></div>{loading ? <p role="status">Loading your decisions…</p> : error ? <p role="alert" className="form-error">Could not load your decisions: {error}</p> : decisions.length ? <div className="decision-cards history-cards">{decisions.map((decision) => <DecisionCard key={decision.id} decision={decision}/>)}</div> : <section className="history-empty"><h2>No rooms yet.</h2><p>Create a decision or open a room link to get started.</p><Link to="/create" className="button button-dark">Create a decision <span>↗</span></Link></section>}</main></>
 }
 
 function CreateDecision() {
@@ -99,7 +98,7 @@ function CreateDecision() {
     <div className="field-label">Your options <span>Give everyone something to choose from · up to 12</span>{categorySetup[category].suggestions.length > 0 && <div className="starter-suggestions"><small>Starter ideas · tap to add, then edit</small><div>{categorySetup[category].suggestions.map((suggestion) => <button type="button" key={suggestion} disabled={options.some((option) => option.trim().toLocaleLowerCase() === suggestion.toLocaleLowerCase()) || (options.length >= 12 && options.every(Boolean))} onClick={() => addSuggestion(suggestion)}>＋ {suggestion}</button>)}</div></div>}{options.map((option, index) => <div className="option-input-row" key={index}><span className="option-number">{String(index + 1).padStart(2, '0')}</span><input maxLength={120} aria-label={`Option ${index + 1}`} placeholder={index < 2 ? ['Option one','Option two'][index] : 'Add another option'} value={option} onChange={(e) => setOptions(options.map((item, i) => i === index ? e.target.value : item))}/>{options.length > 2 && <button type="button" className="remove-option" aria-label={`Remove option ${index + 1}`} onClick={() => setOptions(options.filter((_, i) => i !== index))}>×</button>}</div>)}{options.length < 12 && <button className="add-option" type="button" onClick={() => setOptions([...options, ''])}>＋ Add another option</button>}</div>
     <label className="field-label">Decision deadline <span>Optional</span><input type="date" value={deadline} onChange={(e) => setDeadline(e.target.value)}/></label>
     {error && <p role="alert" className="form-error">{error}</p>}<button className="button button-dark form-submit" type="submit">Create your decision <span>↗</span></button><p className="form-footnote">No accounts. No pressure. Just a better way to choose.</p>
-  </form></main><Footer/></>
+  </form></main></>
 }
 
 function DecisionRoomRoute() {
@@ -134,7 +133,7 @@ function DecisionRoom({ id }: { id: string }) {
     return () => { active = false; unsubscribe() }
   }, [id])
   if (loading) return <><Header/><main className="not-found"><span className="empty-icon">✳</span><h1>Opening your room…</h1><p>Connecting to your shared decision.</p></main></>
-  if (!decision) return <><Header/><main className="not-found"><span className="empty-icon">?</span><h1>Room unavailable.</h1><p>{error}</p><Link to="/" className="button button-dark">Back to home</Link></main><Footer/></>
+  if (!decision) return <><Header/><main className="not-found"><span className="empty-icon">?</span><h1>Room unavailable.</h1><p>{error}</p><Link to="/" className="button button-dark">Back to home</Link></main></>
   return <DecisionRoomContent
     key={`${id}:${decision.preferences[0]?.submittedAt ?? 'draft'}`}
     id={id} decision={decision} onRefresh={refresh} message={roomMessage} setMessage={setRoomMessage}
@@ -257,7 +256,6 @@ function DecisionRoomContent({ id, decision, onRefresh, message, setMessage }: {
       {result && result.participantCount > 0 && <Results result={result}/>}
       <footer className="room-footer"><span>Preferences are private to each participant in this room view.</span><Link to="/">← Back to your decisions</Link></footer>
     </main>
-    <Footer/>
   </>
 }
 
@@ -280,8 +278,17 @@ function Results({ result }: { result: DecisionResult }) {
   </section>
 }
 
-function Footer() { return <footer className="footer"><Link to="/" className="brand"><span className="brand-mark">s<span>↗</span></span><span>split<span>decision</span></span></Link><span>Good decisions are a team sport.</span><span>Made for making up your mind.</span></footer> }
+function Footer() {
+  return <footer className="site-footer">
+    <a href="https://github.com/mtcla-20/splitdecision" target="_blank" rel="noopener noreferrer">
+      <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 .9a11.1 11.1 0 0 0-3.51 21.63c.55.1.76-.24.76-.54v-2.1c-3.1.67-3.75-1.32-3.75-1.32-.5-1.28-1.23-1.62-1.23-1.62-1.01-.69.08-.68.08-.68 1.12.08 1.71 1.15 1.71 1.15.99 1.7 2.59 1.21 3.22.92.1-.72.39-1.21.7-1.49-2.47-.28-5.07-1.24-5.07-5.5 0-1.21.43-2.2 1.15-2.98-.12-.29-.5-1.41.11-2.94 0 0 .94-.3 3.05 1.14a10.6 10.6 0 0 1 5.55 0c2.12-1.44 3.05-1.14 3.05-1.14.61 1.53.23 2.65.12 2.94.71.78 1.14 1.77 1.14 2.98 0 4.27-2.6 5.21-5.08 5.49.4.35.75 1.02.75 2.06v3.09c0 .3.2.65.77.54A11.1 11.1 0 0 0 12 .9Z"/></svg>
+      <span>View source code on GitHub</span>
+    </a>
+  </footer>
+}
 
-function App() { return <BrowserRouter><Routes><Route path="/" element={<Home/>}/><Route path="/create" element={<CreateDecision/>}/><Route path="/decisions" element={<DecisionHistory/>}/><Route path="/decision/:id" element={<DecisionRoomRoute/>}/><Route path="*" element={<Home/>}/></Routes></BrowserRouter> }
+function App() {
+  return <BrowserRouter><div className="app-shell"><div className="app-content"><Routes><Route path="/" element={<Home/>}/><Route path="/create" element={<CreateDecision/>}/><Route path="/decisions" element={<DecisionHistory/>}/><Route path="/decision/:id" element={<DecisionRoomRoute/>}/><Route path="*" element={<Home/>}/></Routes></div><Footer/></div></BrowserRouter>
+}
 
 export default App

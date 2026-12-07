@@ -40,8 +40,22 @@ async function roomAuthSession(context) {
   })
 }
 
+async function verifyFooter(page) {
+  const link = page.getByRole('link', { name: 'View source code on GitHub' })
+  await link.waitFor()
+  assert.equal(await link.getAttribute('href'), 'https://github.com/mtcla-20/splitdecision')
+  assert.equal(await link.getAttribute('target'), '_blank')
+  assert.equal(await link.getAttribute('rel'), 'noopener noreferrer')
+  assert.equal(await page.locator('.site-footer').count(), 1)
+}
+
 try {
+  await firstPage.goto(`${baseUrl}/`)
+  await verifyFooter(firstPage)
+  await firstPage.goto(`${baseUrl}/missing-route`)
+  await verifyFooter(firstPage)
   await firstPage.goto(`${baseUrl}/create`)
+  await verifyFooter(firstPage)
   const roomTitle = `Two browser guests ${Date.now()}`
   await firstPage.getByRole('button', { name: 'Travel' }).click()
   await firstPage.getByText(/Compare destinations, trip styles/).waitFor()
@@ -61,6 +75,7 @@ try {
   await firstPage.getByText('OPEN ROOM').waitFor()
 
   await firstPage.goto(`${baseUrl}/decisions`)
+  await verifyFooter(firstPage)
   const historyRoom = firstPage.locator('.decision-card').filter({ hasText: roomTitle })
   await historyRoom.waitFor()
   await historyRoom.click()
@@ -91,6 +106,7 @@ try {
 
   const sharedUrl = firstPage.url()
   await secondPage.goto(sharedUrl)
+  await verifyFooter(secondPage)
   await secondPage.getByText('Browser Guest One').waitFor()
   await secondPage.getByLabel('Your display name').fill('Browser Guest Two')
   await secondPage.getByRole('button', { name: /Join in/ }).click()
@@ -113,8 +129,11 @@ try {
   await secondPage.getByRole('heading', { name: 'What do you think, Browser Guest Two?' }).waitFor()
   assert.match(await secondPage.locator('#results .results-count').innerText(), /2 voices included/)
   await secondPage.setViewportSize({ width: 390, height: 844 })
+  await verifyFooter(secondPage)
   const mobileWidth = await secondPage.evaluate(() => ({ viewport: document.documentElement.clientWidth, content: document.documentElement.scrollWidth }))
   assert.ok(mobileWidth.content <= mobileWidth.viewport, `Mobile room layout overflows horizontally: ${JSON.stringify(mobileWidth)}`)
+  const footerRect = await secondPage.locator('.site-footer').boundingBox()
+  assert.ok(footerRect && footerRect.width <= 390, 'Mobile footer should fit within the viewport.')
 
   const confirmDialog = firstPage.waitForEvent('dialog').then((dialog) => dialog.accept())
   await Promise.all([firstPage.getByRole('button', { name: 'Finalize voting' }).click(), confirmDialog])
@@ -122,7 +141,7 @@ try {
   assert.equal(await secondPage.getByRole('button', { name: 'Update my preferences' }).count(), 0)
   assert.deepEqual(pageErrors, [])
 
-  console.log('PASS: category suggestions, history navigation, local deadlines, private weighted preferences, synchronized results/spread, creator finalization, persistence, and 390px room layout verified across isolated browser profiles.')
+  console.log('PASS: shared GitHub footer on home/create/history/room/fallback routes, safe link attributes and mobile fit, plus category suggestions, deadlines, weighted preferences, synchronized results/spread, creator finalization, and persistence verified across isolated browser profiles.')
 } finally {
   if (decisionId) {
     try {
