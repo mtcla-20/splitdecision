@@ -22,6 +22,10 @@ const firstContext = await browser.newContext()
 const secondContext = await browser.newContext()
 const firstPage = await firstContext.newPage()
 const secondPage = await secondContext.newPage()
+firstPage.setDefaultTimeout(12000)
+secondPage.setDefaultTimeout(12000)
+firstPage.setDefaultNavigationTimeout(20000)
+secondPage.setDefaultNavigationTimeout(20000)
 const pageErrors = []
 firstPage.on('pageerror', (error) => pageErrors.push(error.message))
 secondPage.on('pageerror', (error) => pageErrors.push(error.message))
@@ -66,11 +70,22 @@ try {
   await firstPage.getByRole('heading', { name: 'What do you think, Browser Guest One?' }).waitFor()
   await firstPage.getByLabel('How much more do you prefer Option One than Option Two?').selectOption('5')
   await firstPage.getByLabel('How much more do you prefer Option Two than Option Three?').selectOption('1')
+  assert.equal(await firstPage.getByLabel('How much more do you prefer Option One than Option Two?').inputValue(), '5')
+  assert.equal(await firstPage.getByLabel('How much more do you prefer Option Two than Option Three?').inputValue(), '1')
   await firstPage.getByRole('checkbox', { name: 'Option Three' }).check()
   await firstPage.getByRole('button', { name: 'Submit my preferences' }).click()
   await firstPage.getByText('Your preferences are in. You can come back and change them any time.').waitFor()
+  const firstGuestSession = await roomAuthSession(firstContext)
+  const savedOwnRoom = await fetch(`${projectUrl}/rest/v1/rpc/get_decision_room`, {
+    method: 'POST',
+    headers: { apikey: apiKey, Authorization: `Bearer ${firstGuestSession.accessToken}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ p_decision_id: decisionId }),
+  })
+  assert.ok(savedOwnRoom.ok, `Could not read the just-submitted room through its guest RPC (HTTP ${savedOwnRoom.status}).`)
+  assert.deepEqual((await savedOwnRoom.json()).ownPreference.gapStrengths, [5, 1])
   await firstPage.reload()
   await firstPage.getByRole('heading', { name: 'What do you think, Browser Guest One?' }).waitFor()
+  await firstPage.waitForFunction(() => document.querySelector('[aria-label="How much more do you prefer Option Two than Option Three?"]')?.value === '1', null, { timeout: 12000 })
   assert.equal(await firstPage.getByLabel('How much more do you prefer Option One than Option Two?').inputValue(), '5')
   assert.equal(await firstPage.getByLabel('How much more do you prefer Option Two than Option Three?').inputValue(), '1')
 
@@ -84,7 +99,7 @@ try {
   await secondPage.getByRole('button', { name: 'Move Option Three up' }).click()
   await secondPage.getByRole('button', { name: 'Submit my preferences' }).click()
   await secondPage.getByText('Your preferences are in. You can come back and change them any time.').waitFor()
-  await secondPage.locator('#results .winner-card h3').waitFor()
+  await secondPage.waitForFunction(() => Boolean(document.querySelector('#results .winner-card h3, #results .no-feasible')), null, { timeout: 12000 })
 
   const secondGuestWinner = await secondPage.locator('#results .winner-card h3').innerText()
   assert.equal(secondGuestWinner, 'Option One')
@@ -101,9 +116,8 @@ try {
   const mobileWidth = await secondPage.evaluate(() => ({ viewport: document.documentElement.clientWidth, content: document.documentElement.scrollWidth }))
   assert.ok(mobileWidth.content <= mobileWidth.viewport, `Mobile room layout overflows horizontally: ${JSON.stringify(mobileWidth)}`)
 
-  const dialogOpened = firstPage.waitForEvent('dialog')
-  await firstPage.getByRole('button', { name: 'Finalize voting' }).click()
-  await (await dialogOpened).accept()
+  const confirmDialog = firstPage.waitForEvent('dialog').then((dialog) => dialog.accept())
+  await Promise.all([firstPage.getByRole('button', { name: 'Finalize voting' }).click(), confirmDialog])
   await secondPage.getByText('The creator finalized this decision.').waitFor()
   assert.equal(await secondPage.getByRole('button', { name: 'Update my preferences' }).count(), 0)
   assert.deepEqual(pageErrors, [])
@@ -117,6 +131,7 @@ try {
         method: 'POST',
         headers: { apikey: apiKey, Authorization: `Bearer ${accessToken}`, 'Content-Type': 'application/json' },
         body: JSON.stringify({ p_decision_id: decisionId }),
+        signal: AbortSignal.timeout(10000),
       })
       if (!cleanup.ok) console.error(`Temporary room cleanup failed (HTTP ${cleanup.status}).`)
     } catch (error) {

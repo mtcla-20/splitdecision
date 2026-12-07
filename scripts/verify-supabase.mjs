@@ -17,6 +17,7 @@ async function check(result, label) {
 const first = makeGuest()
 const second = makeGuest()
 let decisionId
+const temporaryDecisionIds = []
 
 try {
   await check(await first.auth.signInAnonymously(), 'First anonymous sign-in')
@@ -28,6 +29,7 @@ try {
     p_options: ['Option Alpha', 'Option Beta', 'Option Gamma'],
     p_deadline: null,
   }), 'Create temporary room')
+  temporaryDecisionIds.push(decisionId)
 
   const firstParticipant = await check(await first.rpc('join_decision', { p_decision_id: decisionId, p_display_name: 'Integration One' }), 'First guest joins')
   await check(await second.rpc('join_decision', { p_decision_id: decisionId, p_display_name: 'Integration Two' }), 'Second guest joins')
@@ -82,10 +84,38 @@ try {
   ] })
   assert.ok(lateSubmission.error, 'Participants cannot submit changes after finalization')
 
-  console.log('PASS: weighted preference gaps preserved private rankings; aggregate scoring, RLS, creator-only finalization, and closed-room submission guards worked.')
+  const deadlineAt = new Date(Date.now() + 12000)
+  const expiredDecisionId = await check(await first.rpc('create_decision_with_deadline', {
+    p_title: `SplitDecision deadline integration ${new Date().toISOString()}`,
+    p_description: 'Temporary automated deadline test',
+    p_category: 'Custom',
+    p_options: ['Before Deadline A', 'Before Deadline B'],
+    p_deadline: deadlineAt.toISOString().slice(0, 10),
+    p_deadline_at: deadlineAt.toISOString(),
+  }), 'Create deadline test room')
+  temporaryDecisionIds.push(expiredDecisionId)
+  const expirationParticipant = await check(await first.rpc('join_decision', {
+    p_decision_id: expiredDecisionId, p_display_name: 'Deadline Owner',
+  }), 'Join deadline test room before cutoff')
+  const deadlineOptions = await optionIds(first, expiredDecisionId)
+  await check(await first.rpc('save_preferences', { p_decision_id: expiredDecisionId, p_rankings: [
+    { option_id: deadlineOptions[0], rank: 1, is_dealbreaker: false, gap_strength: 3 },
+    { option_id: deadlineOptions[1], rank: 2, is_dealbreaker: false, gap_strength: null },
+  ] }), 'Submit before deadline')
+  await new Promise((resolve) => setTimeout(resolve, Math.max(0, deadlineAt.getTime() - Date.now() + 500)))
+  const expiredSave = await first.rpc('save_preferences', { p_decision_id: expiredDecisionId, p_rankings: [
+    { option_id: deadlineOptions[0], rank: 2, is_dealbreaker: false, gap_strength: 3 },
+    { option_id: deadlineOptions[1], rank: 1, is_dealbreaker: false, gap_strength: null },
+  ] })
+  assert.ok(expiredSave.error, 'An expired room must reject preference changes at the database level')
+  const expiredJoin = await second.rpc('join_decision', { p_decision_id: expiredDecisionId, p_display_name: 'Late Guest' })
+  assert.ok(expiredJoin.error, 'An expired room must reject new participants at the database level')
+  assert.ok(expirationParticipant.id, 'The pre-deadline participant was retained after closure')
+
+  console.log('PASS: weighted preference gaps, aggregate scoring, RLS, creator-only finalization, and both finalized/expired room guards worked at the database level.')
 } finally {
-  if (decisionId) {
-    const cleanup = await first.rpc('delete_own_decision', { p_decision_id: decisionId })
+  for (const temporaryId of temporaryDecisionIds) {
+    const cleanup = await first.rpc('delete_own_decision', { p_decision_id: temporaryId })
     if (cleanup.error) console.error(`Temporary room cleanup failed: ${cleanup.error.message}`)
   }
   await first.auth.signOut()

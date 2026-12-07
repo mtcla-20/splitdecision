@@ -9,6 +9,9 @@ import './App.css'
 
 const categoryIcons: Record<Category, string> = { Dining: '◉', Travel: '⌁', Activities: '✳', Custom: '✦' }
 const gapKey = (higher: string, lower: string) => JSON.stringify([higher, lower])
+const gapStrengthMap = (ranking: string[], strengths: number[] = []) => Object.fromEntries(
+  ranking.slice(0, -1).map((option, index) => [gapKey(option, ranking[index + 1]), strengths[index] ?? 3]),
+)
 
 function formatDeadline(deadlineAt: string | null | undefined, legacyDate: string) {
   if (deadlineAt) return new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(deadlineAt))
@@ -108,6 +111,7 @@ function DecisionRoom({ id }: { id: string }) {
   const [decision, setDecision] = useState<Decision>()
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
+  const [roomMessage, setRoomMessage] = useState('')
   const refresh = async () => {
     try {
       const current = await repository.get(id)
@@ -131,21 +135,25 @@ function DecisionRoom({ id }: { id: string }) {
   }, [id])
   if (loading) return <><Header/><main className="not-found"><span className="empty-icon">✳</span><h1>Opening your room…</h1><p>Connecting to your shared decision.</p></main></>
   if (!decision) return <><Header/><main className="not-found"><span className="empty-icon">?</span><h1>Room unavailable.</h1><p>{error}</p><Link to="/" className="button button-dark">Back to home</Link></main><Footer/></>
-  return <DecisionRoomContent id={id} decision={decision} onRefresh={refresh}/>
+  return <DecisionRoomContent
+    key={`${id}:${decision.preferences[0]?.submittedAt ?? 'draft'}`}
+    id={id} decision={decision} onRefresh={refresh} message={roomMessage} setMessage={setRoomMessage}
+  />
 }
 
-function DecisionRoomContent({ id, decision, onRefresh }: { id: string; decision: Decision; onRefresh: () => Promise<void> }) {
+function DecisionRoomContent({ id, decision, onRefresh, message, setMessage }: {
+  id: string
+  decision: Decision
+  onRefresh: () => Promise<void>
+  message: string
+  setMessage: (message: string) => void
+}) {
   const activeParticipant = decision.participants.find((person) => person.isYou)
   const initialPreference = decision.preferences[0]
   const [name, setName] = useState('')
   const [ranking, setRanking] = useState<string[]>(() => initialPreference?.ranking ?? decision.options)
-  const [gapStrengths, setGapStrengths] = useState<Record<string, number>>(() => Object.fromEntries(
-    (initialPreference?.ranking ?? decision.options).slice(0, -1).map((option, index, ordered) => [
-      gapKey(option, ordered[index + 1]), initialPreference?.gapStrengths?.[index] ?? 3,
-    ]),
-  ))
+  const [gapStrengths, setGapStrengths] = useState<Record<string, number>>(() => gapStrengthMap(initialPreference?.ranking ?? decision.options, initialPreference?.gapStrengths))
   const [dealbreakers, setDealbreakers] = useState<string[]>(() => initialPreference?.dealbreakers ?? [])
-  const [message, setMessage] = useState('')
   const [copied, setCopied] = useState(false)
   const [roomUrl, setRoomUrl] = useState('')
   const [linkMessage, setLinkMessage] = useState('')
